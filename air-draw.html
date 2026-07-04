@@ -1,0 +1,293 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>AirInk — Draw in the Air</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Unbounded:wght@400;700;900&family=Space+Grotesk:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --ink:#0b0b12;
+    --panel:rgba(16,16,28,.72);
+    --line:rgba(255,255,255,.12);
+    --text:#f2f0ff;
+    --dim:#9a95b8;
+    --accent:#7df9ff;
+  }
+  *{margin:0;padding:0;box-sizing:border-box}
+  html,body{height:100%;overflow:hidden;background:var(--ink);font-family:'Space Grotesk',sans-serif;color:var(--text)}
+
+  #stage{position:fixed;inset:0}
+  video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;transform:scaleX(-1);filter:brightness(.85) saturate(1.05)}
+  canvas{position:absolute;inset:0;width:100%;height:100%}
+  #draw{pointer-events:none}
+  #cursor{pointer-events:none}
+
+  /* Intro overlay */
+  #intro{position:fixed;inset:0;background:radial-gradient(1200px 600px at 50% 30%, #191932 0%, #0b0b12 70%);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:22px;z-index:50;text-align:center;padding:24px;transition:opacity .5s}
+  #intro h1{font-family:'Unbounded';font-weight:900;font-size:clamp(2.2rem,7vw,4.5rem);letter-spacing:-.02em;background:linear-gradient(100deg,#7df9ff,#c77dff 45%,#ff7dc6 80%);-webkit-background-clip:text;background-clip:text;color:transparent}
+  #intro p{color:var(--dim);max-width:420px;line-height:1.6;font-size:.95rem}
+  #startBtn{font-family:'Unbounded';font-weight:700;font-size:1rem;padding:16px 38px;border-radius:999px;border:1px solid var(--line);background:linear-gradient(120deg,rgba(125,249,255,.15),rgba(199,125,255,.15));color:var(--text);cursor:pointer;transition:.25s;backdrop-filter:blur(6px)}
+  #startBtn:hover{transform:translateY(-2px);box-shadow:0 0 40px rgba(125,249,255,.35)}
+  #status{font-size:.8rem;color:var(--dim);letter-spacing:.08em;text-transform:uppercase}
+
+  /* HUD */
+  .hud{position:fixed;z-index:20;background:var(--panel);border:1px solid var(--line);backdrop-filter:blur(14px);border-radius:18px}
+  #topbar{top:14px;left:50%;transform:translateX(-50%);display:flex;gap:10px;align-items:center;padding:10px 16px}
+  #topbar .logo{font-family:'Unbounded';font-weight:700;font-size:.85rem;background:linear-gradient(100deg,#7df9ff,#ff7dc6);-webkit-background-clip:text;background-clip:text;color:transparent;margin-right:6px}
+  .hint{font-size:.75rem;color:var(--dim)}
+  .hint b{color:var(--text);font-weight:600}
+
+  #toolbar{left:14px;top:50%;transform:translateY(-50%);display:flex;flex-direction:column;gap:8px;padding:12px;max-height:86vh;overflow:auto}
+  .swatch{width:34px;height:34px;border-radius:50%;border:2px solid transparent;cursor:pointer;transition:.2s;flex:none}
+  .swatch.active{border-color:#fff;transform:scale(1.15);box-shadow:0 0 14px currentColor}
+  .divider{height:1px;background:var(--line);margin:4px 0}
+  .tool{width:34px;height:34px;border-radius:10px;border:1px solid var(--line);background:rgba(255,255,255,.05);color:var(--dim);font-size:15px;cursor:pointer;display:flex;align-items:center;justify-content:center;transition:.2s;flex:none}
+  .tool.active{color:var(--text);border-color:var(--accent);box-shadow:0 0 12px rgba(125,249,255,.35)}
+  .tool:hover{color:var(--text)}
+
+  #bottombar{bottom:14px;left:50%;transform:translateX(-50%);display:flex;gap:8px;padding:10px 14px;align-items:center;flex-wrap:wrap;justify-content:center;max-width:94vw}
+  .brush{font-family:'Space Grotesk';font-size:.78rem;font-weight:600;padding:8px 14px;border-radius:999px;border:1px solid var(--line);background:rgba(255,255,255,.04);color:var(--dim);cursor:pointer;transition:.2s;white-space:nowrap}
+  .brush.active{color:#0b0b12;background:linear-gradient(120deg,#7df9ff,#c77dff);border-color:transparent}
+  #sizeWrap{display:flex;align-items:center;gap:8px;font-size:.75rem;color:var(--dim)}
+  input[type=range]{accent-color:#c77dff;width:90px}
+
+  #pinchDot{position:fixed;top:14px;right:14px;z-index:20;display:flex;align-items:center;gap:8px;padding:8px 14px;font-size:.72rem;color:var(--dim)}
+  #pinchDot .dot{width:10px;height:10px;border-radius:50%;background:#555;transition:.15s}
+  #pinchDot.on .dot{background:#7dff9a;box-shadow:0 0 12px #7dff9a}
+
+  @media (max-width:640px){
+    #toolbar{left:8px;padding:8px}
+    .swatch,.tool{width:30px;height:30px}
+    #topbar .hint{display:none}
+  }
+</style>
+</head>
+<body>
+
+<div id="intro">
+  <h1>AirInk</h1>
+  <p>Draw in mid-air with your hand. <b style="color:var(--text)">Pinch your thumb and index finger</b> together to paint, spread them to stop. Neon, glitter, rainbow — your camera becomes the canvas.</p>
+  <button id="startBtn">Start Camera ✦</button>
+  <div id="status">camera stays on your device — nothing is uploaded</div>
+</div>
+
+<div id="stage">
+  <video id="video" playsinline muted></video>
+  <canvas id="draw"></canvas>
+  <canvas id="cursor"></canvas>
+</div>
+
+<div class="hud" id="topbar">
+  <span class="logo">AIRINK</span>
+  <span class="hint"><b>Pinch</b> to draw · <b>open hand</b> to move · press <b>C</b> to clear</span>
+</div>
+
+<div class="hud" id="pinchDot"><span class="dot"></span><span id="pinchLabel">not drawing</span></div>
+
+<div class="hud" id="toolbar"></div>
+
+<div class="hud" id="bottombar">
+  <button class="brush active" data-brush="neon">Neon Glow</button>
+  <button class="brush" data-brush="glitter">Glitter ✨</button>
+  <button class="brush" data-brush="rainbow">Rainbow</button>
+  <button class="brush" data-brush="fire">Fire</button>
+  <button class="brush" data-brush="ribbon">Ribbon</button>
+  <button class="brush" data-brush="dotted">Bubbles</button>
+  <div id="sizeWrap">size <input type="range" id="size" min="2" max="30" value="8"></div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js"></script>
+<script>
+const video = document.getElementById('video');
+const drawC = document.getElementById('draw');
+const curC  = document.getElementById('cursor');
+const dctx = drawC.getContext('2d');
+const cctx = curC.getContext('2d');
+
+function fit(){ [drawC,curC].forEach(c=>{c.width=innerWidth;c.height=innerHeight;}); }
+fit(); addEventListener('resize', fit);
+
+/* ---------- state ---------- */
+const COLORS = ['#7df9ff','#c77dff','#ff7dc6','#7dff9a','#fff36e','#ff8c42','#ff4d4d','#ffffff'];
+let color = COLORS[0];
+let brush = 'neon';
+let size = 8;
+let eraser = false;
+let hue = 0;
+let particles = [];
+let last = null;         // last drawn point
+let pinching = false;
+let smooth = null;       // smoothed cursor
+
+/* ---------- toolbar ---------- */
+const toolbar = document.getElementById('toolbar');
+COLORS.forEach((c,i)=>{
+  const b=document.createElement('button');
+  b.className='swatch'+(i===0?' active':'');
+  b.style.background=c; b.style.color=c;
+  b.onclick=()=>{color=c;eraser=false;refreshTools();document.querySelectorAll('.swatch').forEach(s=>s.classList.remove('active'));b.classList.add('active');};
+  toolbar.appendChild(b);
+});
+toolbar.insertAdjacentHTML('beforeend','<div class="divider"></div>');
+const erBtn=document.createElement('button'); erBtn.className='tool'; erBtn.textContent='◌'; erBtn.title='Eraser';
+erBtn.onclick=()=>{eraser=!eraser;refreshTools();};
+const clBtn=document.createElement('button'); clBtn.className='tool'; clBtn.textContent='✕'; clBtn.title='Clear (C)';
+clBtn.onclick=clearAll;
+const svBtn=document.createElement('button'); svBtn.className='tool'; svBtn.textContent='↓'; svBtn.title='Save PNG';
+svBtn.onclick=savePNG;
+toolbar.append(erBtn,clBtn,svBtn);
+function refreshTools(){ erBtn.classList.toggle('active',eraser); }
+
+document.querySelectorAll('.brush').forEach(b=>b.onclick=()=>{
+  brush=b.dataset.brush; eraser=false; refreshTools();
+  document.querySelectorAll('.brush').forEach(x=>x.classList.remove('active')); b.classList.add('active');
+});
+document.getElementById('size').oninput=e=>size=+e.target.value;
+addEventListener('keydown',e=>{ if(e.key.toLowerCase()==='c') clearAll(); });
+
+function clearAll(){ dctx.clearRect(0,0,drawC.width,drawC.height); particles=[]; }
+function savePNG(){
+  const out=document.createElement('canvas'); out.width=drawC.width; out.height=drawC.height;
+  const o=out.getContext('2d');
+  o.translate(out.width,0); o.scale(-1,1); o.drawImage(video,0,0,out.width,out.height);
+  o.setTransform(1,0,0,1,0,0); o.drawImage(drawC,0,0);
+  const a=document.createElement('a'); a.download='airink.png'; a.href=out.toDataURL(); a.click();
+}
+
+/* ---------- brushes ---------- */
+function strokeSeg(a,b){
+  if(eraser){
+    dctx.save(); dctx.globalCompositeOperation='destination-out';
+    dctx.lineWidth=size*4; dctx.lineCap='round';
+    dctx.beginPath(); dctx.moveTo(a.x,a.y); dctx.lineTo(b.x,b.y); dctx.stroke(); dctx.restore();
+    return;
+  }
+  const dist=Math.hypot(b.x-a.x,b.y-a.y);
+  switch(brush){
+    case 'neon':
+      dctx.save(); dctx.lineCap='round'; dctx.lineJoin='round';
+      dctx.shadowColor=color; dctx.shadowBlur=size*2.2; dctx.strokeStyle=color; dctx.lineWidth=size;
+      line(a,b);
+      dctx.shadowBlur=0; dctx.strokeStyle='#ffffff'; dctx.lineWidth=Math.max(1,size*0.35);
+      line(a,b); dctx.restore();
+      break;
+    case 'rainbow':
+      hue=(hue+dist*0.6)%360;
+      dctx.save(); dctx.lineCap='round';
+      dctx.strokeStyle=`hsl(${hue},100%,60%)`; dctx.shadowColor=dctx.strokeStyle; dctx.shadowBlur=size*1.5; dctx.lineWidth=size;
+      line(a,b); dctx.restore();
+      break;
+    case 'glitter':
+      dctx.save(); dctx.lineCap='round'; dctx.strokeStyle=color; dctx.globalAlpha=.5; dctx.lineWidth=size*.7; line(a,b); dctx.restore();
+      for(let i=0;i<Math.max(2,dist/3);i++){
+        const t=Math.random(), x=a.x+(b.x-a.x)*t+(Math.random()-.5)*size*2, y=a.y+(b.y-a.y)*t+(Math.random()-.5)*size*2;
+        particles.push({x,y,vx:(Math.random()-.5)*.6,vy:(Math.random()-.5)*.6-.3,life:1,decay:.015+Math.random()*.02,r:Math.random()*size*.35+1,c:Math.random()<.4?'#ffffff':color,settle:true});
+        sparkle(x,y,Math.random()*size*.3+1,Math.random()<.4?'#ffffff':color);
+      }
+      break;
+    case 'fire':
+      dctx.save(); dctx.lineCap='round'; dctx.strokeStyle='#ff5a1f'; dctx.shadowColor='#ff8c42'; dctx.shadowBlur=size*2; dctx.lineWidth=size; line(a,b); dctx.restore();
+      for(let i=0;i<dist/4+1;i++){
+        const t=Math.random();
+        particles.push({x:a.x+(b.x-a.x)*t,y:a.y+(b.y-a.y)*t,vx:(Math.random()-.5)*1.2,vy:-Math.random()*2-.5,life:1,decay:.03,r:Math.random()*size*.4+1,c:['#fff36e','#ff8c42','#ff4d4d'][Math.floor(Math.random()*3)]});
+      }
+      break;
+    case 'ribbon': {
+      const w=Math.max(2,size*(1.6-Math.min(dist,40)/40)); // faster = thinner
+      dctx.save(); dctx.lineCap='round'; dctx.strokeStyle=color; dctx.globalAlpha=.9; dctx.lineWidth=w; line(a,b);
+      dctx.globalAlpha=.25; dctx.lineWidth=w*2.4; line(a,b); dctx.restore();
+      break;
+    }
+    case 'dotted':
+      for(let i=0;i<dist/8+1;i++){
+        const t=Math.random(), x=a.x+(b.x-a.x)*t, y=a.y+(b.y-a.y)*t, r=Math.random()*size*.8+2;
+        dctx.save(); dctx.globalAlpha=.85; dctx.beginPath(); dctx.arc(x,y,r,0,7);
+        const g=dctx.createRadialGradient(x-r*.3,y-r*.3,r*.1,x,y,r);
+        g.addColorStop(0,'#ffffff'); g.addColorStop(.4,color); g.addColorStop(1,'transparent');
+        dctx.fillStyle=g; dctx.fill(); dctx.restore();
+      }
+      break;
+  }
+}
+function line(a,b){ dctx.beginPath(); dctx.moveTo(a.x,a.y); dctx.lineTo(b.x,b.y); dctx.stroke(); }
+function sparkle(x,y,r,c){
+  dctx.save(); dctx.fillStyle=c; dctx.shadowColor=c; dctx.shadowBlur=6;
+  dctx.beginPath(); dctx.arc(x,y,r,0,7); dctx.fill(); dctx.restore();
+}
+
+/* ---------- particle + cursor loop ---------- */
+function loop(){
+  cctx.clearRect(0,0,curC.width,curC.height);
+  // particles (glitter drift / fire) drawn on cursor layer so they fade
+  particles=particles.filter(p=>p.life>0);
+  particles.forEach(p=>{
+    p.x+=p.vx; p.y+=p.vy; p.life-=p.decay;
+    cctx.save(); cctx.globalAlpha=Math.max(p.life,0); cctx.fillStyle=p.c; cctx.shadowColor=p.c; cctx.shadowBlur=8;
+    cctx.beginPath(); cctx.arc(p.x,p.y,p.r,0,7); cctx.fill(); cctx.restore();
+  });
+  // cursor
+  if(smooth){
+    const r=pinching?size*.8+4:12;
+    cctx.save();
+    cctx.strokeStyle=pinching?(eraser?'#ffffff':color):'rgba(255,255,255,.7)';
+    cctx.lineWidth=2; cctx.shadowColor=pinching?color:'#fff'; cctx.shadowBlur=pinching?18:6;
+    cctx.beginPath(); cctx.arc(smooth.x,smooth.y,r,0,7); cctx.stroke();
+    if(!pinching){ cctx.setLineDash([4,6]); cctx.beginPath(); cctx.arc(smooth.x,smooth.y,r+8,0,7); cctx.stroke(); }
+    cctx.restore();
+  }
+  requestAnimationFrame(loop);
+}
+loop();
+
+/* ---------- hand tracking ---------- */
+const pinchHUD=document.getElementById('pinchDot');
+const pinchLabel=document.getElementById('pinchLabel');
+
+function onResults(res){
+  if(!res.multiHandLandmarks || !res.multiHandLandmarks.length){ pinching=false; last=null; hudPinch(false); return; }
+  const lm=res.multiHandLandmarks[0];
+  const idx=lm[8], thumb=lm[4];
+  // mirror x
+  const x=(1-idx.x)*innerWidth, y=idx.y*innerHeight;
+  const tx=(1-thumb.x)*innerWidth, ty=thumb.y*innerHeight;
+  const p={x:(x+tx)/2,y:(y+ty)/2};
+
+  // smoothing
+  smooth = smooth ? {x:smooth.x*.6+p.x*.4, y:smooth.y*.6+p.y*.4} : p;
+
+  // pinch detection (scale by hand size: wrist to middle mcp)
+  const handScale=Math.hypot((lm[0].x-lm[9].x)*innerWidth,(lm[0].y-lm[9].y)*innerHeight)||1;
+  const pinchDist=Math.hypot(x-tx,y-ty);
+  const isPinch=pinchDist < handScale*0.45;
+
+  if(isPinch){
+    if(last) strokeSeg(last, smooth);
+    last={...smooth};
+  } else last=null;
+
+  if(isPinch!==pinching){ pinching=isPinch; hudPinch(isPinch); }
+}
+function hudPinch(on){ pinchHUD.classList.toggle('on',on); pinchLabel.textContent=on?'drawing':'not drawing'; }
+
+document.getElementById('startBtn').onclick=async()=>{
+  const st=document.getElementById('status');
+  st.textContent='loading hand model…';
+  try{
+    const hands=new Hands({locateFile:f=>`https://cdn.jsdelivr.net/npm/@mediapipe/hands/${f}`});
+    hands.setOptions({maxNumHands:1,modelComplexity:1,minDetectionConfidence:0.6,minTrackingConfidence:0.6});
+    hands.onResults(onResults);
+    const cam=new Camera(video,{onFrame:async()=>{await hands.send({image:video});},width:1280,height:720});
+    await cam.start();
+    const intro=document.getElementById('intro');
+    intro.style.opacity=0; setTimeout(()=>intro.remove(),500);
+  }catch(err){
+    st.textContent='camera access failed — allow camera permission and reload';
+    console.error(err);
+  }
+};
+</script>
+</body>
+</html>
